@@ -216,7 +216,9 @@ kills the run. `DATASETS_MEMORY=4g` leaves room for a growing extract.
 `watch.sh` skips its pass while a deploy holds the lock, then checks readiness, that `db` and `api` run and are healthy
 (and the routing container, when `OSRM_URL` is set), restarts
 since the previous pass, each container's memory against its limit (90%), disk
-(85%) and the host's available memory (10%). The result goes to `HC_WATCH_URL`,
+(85%) and the host's available memory (10%), counting the memory a virtio balloon
+holds when the guest can reclaim it on demand (`DEFLATE_ON_OOM`), so a hypervisor
+borrowing pages for a few minutes is not reported. The result goes to `HC_WATCH_URL`,
 a [healthchecks.io](https://healthchecks.io)-style ping URL: success pings the
 URL, failure posts the list of problems to `/fail`. Give the check a one-minute
 period and a one-minute grace, and an outage reaches you within two minutes.

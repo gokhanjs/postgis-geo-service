@@ -61,8 +61,10 @@ for mount in / "$(docker info -f '{{.DockerRootDir}}')"; do
   [ "$used" -lt "$DISK_MAX_PERCENT" ] || problems+=("disk: $mount at ${used}%")
 done
 
-available="$(awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2 } END { printf "%d", a * 100 / t }' /proc/meminfo)"
-[ "$available" -ge "$HOST_MEM_MIN_PERCENT" ] || problems+=("host: ${available}% of memory available")
+memory="$(host_memory)"
+read -r available balloon <<< "$memory"
+[ "$available" -ge "$HOST_MEM_MIN_PERCENT" ] ||
+  problems+=("host: ${available}% of memory available${balloon:+ (balloon holds $balloon GiB)}")
 
 hc_url="$(env_value HC_WATCH_URL)"
 if [ ${#problems[@]} -eq 0 ]; then

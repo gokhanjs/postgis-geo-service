@@ -56,6 +56,28 @@ take_lock() {
   flock "$@" 9
 }
 
+# Prints the percent of memory available, then the GiB a virtio balloon holds, if any.
+# Under DEFLATE_ON_OOM (bit 2) those pages stay in MemTotal; without it the kernel removes them.
+host_memory() {
+  local meminfo="${1:-/proc/meminfo}" vmstat="${2:-/proc/vmstat}" virtio="${3:-/sys/bus/virtio/devices}"
+  local device pages=0
+  for device in "$virtio"/*; do
+    [ "$(cat "$device/device" 2> /dev/null)" = 0x0005 ] || continue
+    if [ "$(cut -c 3 "$device/features" 2> /dev/null)" = 1 ]; then
+      pages="$(awk '$1 == "balloon_inflate" { i = $2 } $1 == "balloon_deflate" { d = $2 }
+        END { printf "%d", i - d }' "$vmstat" 2> /dev/null)" || pages=0
+    fi
+    break
+  done
+  awk -v balloon="$((pages *$(getconf PAGESIZE) / 1024))" '
+    $1 == "MemTotal:" { total = $2 } $1 == "MemAvailable:" { available = $2 }
+    END {
+      printf "%d", (available + balloon) * 100 / total
+      if (balloon > 0) printf " %.1f", balloon / 1048576
+      print ""
+    }' "$meminfo"
+}
+
 # Ping a healthchecks.io-style URL; a monitoring outage must not fail the job.
 hc_ping() {
   local url="$1" suffix="${2:-}" body="${3:-}"
