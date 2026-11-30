@@ -47,8 +47,8 @@ if (values.pbf === undefined || values.out === undefined) {
 const osrmUrl = values['osrm-url'] ?? process.env.OSRM_URL;
 if (!osrmUrl) {
   console.error(
-    'no OSRM URL: pass --osrm-url or set OSRM_URL to the OSRM the api routes with ' +
-      '(deploy/bin/update-datasets.sh passes it from this release on)',
+    'no OSRM URL: pass --osrm-url or set OSRM_URL to the OSRM the api routes with; ' +
+      'deploy/bin/update-datasets.sh passes it',
   );
   process.exit(2);
 }

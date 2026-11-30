@@ -84,7 +84,8 @@ sit on airside roads with no public way out: İstanbul Airport's did, so no rout
 left it. The published point is therefore a curated road access point from
 [`scripts/datasets/access-points.json`](../scripts/datasets/access-points.json):
 the departures road in front of the current passenger terminal, on the side
-facing away from the runways, reached by car from the public network. Cargo,
+facing away from the runways, away from the apron and from private gates, and
+reached by car from the public network. Cargo,
 VIP, general aviation, military and old terminals are not candidates. Each entry
 names the OSM node or way it was taken from, and the point replaces the source
 point before processing, so the province is taken from the published point.

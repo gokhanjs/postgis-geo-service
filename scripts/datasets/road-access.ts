@@ -66,15 +66,23 @@ function unchecked(reason: string): RoadAccess {
 
 /** Checked first: a NoSegment names the failing coordinate only in its free-text message. */
 async function checkAnchor(osrmUrl: string, anchor: Coordinate): Promise<void> {
-  const res = await fetch(`${osrmUrl}/nearest/v1/driving/${anchor.lng},${anchor.lat}?number=1`, {
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
-  const body = (await res.json()) as { code?: string; waypoints?: { distance: number }[] };
+  const { res, body } = await get<{ code?: string; waypoints?: { distance: number }[] }>(
+    `${osrmUrl}/nearest/v1/driving/${anchor.lng},${anchor.lat}?number=1`,
+  );
   const distance = body.waypoints?.[0]?.distance;
   if (!res.ok || body.code !== 'Ok' || distance === undefined) {
     throw new Error(`OSRM answered ${res.status} ${body.code ?? ''}`.trim());
   }
   if (distance > SNAP_RADIUS_M) throw new Error(`the anchor has no road within ${SNAP_RADIUS_M} m`);
+}
+
+async function get<T>(url: string): Promise<{ res: Response; body: T }> {
+  const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+  try {
+    return { res, body: (await res.json()) as T };
+  } catch {
+    throw new Error(`OSRM answered ${res.status} with a body that is not JSON`);
+  }
 }
 
 function direction(verdict: { leaves: boolean; arrives: boolean }): string {
@@ -116,15 +124,11 @@ async function table(
       : `sources=${batch.length}&destinations=${places}`;
   const radiuses = Array.from({ length: batch.length + 1 }, () => SNAP_RADIUS_M).join(';');
 
-  const res = await fetch(
-    `${osrmUrl}/table/v1/driving/${coordinates}?${pair}&radiuses=${radiuses}`,
-    { signal: AbortSignal.timeout(TIMEOUT_MS) },
-  );
-  const body = (await res.json()) as {
+  const { res, body } = await get<{
     code?: string;
     durations?: (number | null)[][];
     data_version?: string;
-  };
+  }>(`${osrmUrl}/table/v1/driving/${coordinates}?${pair}&radiuses=${radiuses}`);
 
   if (body.code === 'NoSegment') return 'no-segment';
   const durations = body.durations;

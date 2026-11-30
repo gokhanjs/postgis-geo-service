@@ -204,9 +204,10 @@ With routing down the gate cannot check road access and blocks the release, so
 a failed run after an `update-osrm.sh` failure is expected; run it again once
 routing serves.
 
-`deploy.sh` does not copy `bin/`. Images that gate road access exit with "no
-OSRM URL" under an older `update-datasets.sh`, so copy the script from the
-release when deploying it.
+`deploy.sh` does not copy `bin/`, so the script and the image change together by
+hand: deploy the release first, then copy its `update-datasets.sh`. The new
+script passes `--osrm-url`, which an older image rejects, and an older script
+leaves the new image without an OSRM URL.
 
 The script runs the `<version>-tools` image of the deployed version, which
 exists from the release that added it, so deploy that release first. It builds

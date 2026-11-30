@@ -14,6 +14,7 @@ class TableStub {
   reach = new Map<string, Reach>();
   versions: string[] = [];
   down = false;
+  gatewayError = false;
   #server: Server | undefined;
 
   async start(): Promise<string> {
@@ -22,6 +23,11 @@ class TableStub {
       this.paths.push(path);
       if (this.down) {
         req.socket.destroy();
+        return;
+      }
+      if (this.gatewayError) {
+        res.writeHead(502, { 'content-type': 'text/html' });
+        res.end('<html><body>502 Bad Gateway</body></html>');
         return;
       }
       const { status, body } = this.#answer(new URL(path, 'http://stub'));
@@ -99,6 +105,7 @@ beforeEach(() => {
   stub.reach = new Map();
   stub.versions = [];
   stub.down = false;
+  stub.gatewayError = false;
 });
 
 describe('checkRoadAccess', () => {
@@ -180,6 +187,16 @@ describe('checkRoadAccess', () => {
 
     expect(failures).toEqual([
       'routing data changed during the check: osm-2026-11-16, osm-2026-11-23',
+    ]);
+  });
+
+  it('names the HTTP status when a proxy answers in place of OSRM', async () => {
+    stub.gatewayError = true;
+
+    const { failures } = await checkRoadAccess(osrmUrl, [terminal], ANCHOR);
+
+    expect(failures).toEqual([
+      'road access could not be checked: OSRM answered 502 with a body that is not JSON',
     ]);
   });
 
