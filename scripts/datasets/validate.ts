@@ -2,10 +2,15 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type pg from 'pg';
 import type { ReleaseSummary } from './gate.ts';
+import type { AccessPoint, MovedPoint } from './import.ts';
+import type { RoutablePlace } from './road-access.ts';
 import ports from './ports.json' with { type: 'json' };
 
 export const ADMIN = 'tr-admin';
 export const PLACES = 'tr-places';
+
+// Further than this from the source point, an access point more likely names the wrong place.
+const MAX_ACCESS_DISTANCE_M = 3_000;
 
 export async function summarize(client: pg.Client): Promise<ReleaseSummary> {
   const provinces = await client.query<{ code: string; iso3166_2: string }>(
@@ -75,6 +80,59 @@ export async function checkGeometry(client: pg.Client): Promise<string[]> {
   if (gone.length > 0) failures.push(`ports.json ids no longer in the extract: ${gone.join(', ')}`);
 
   return failures;
+}
+
+/**
+ * OurAirports places an airport at its reference point on the airfield, so
+ * every airport needs a curated road access point.
+ */
+export async function checkAccessPoints(
+  client: pg.ClientBase,
+  points: AccessPoint[],
+  moved: MovedPoint[],
+): Promise<string[]> {
+  const failures: string[] = [];
+
+  const codes = points.map((p) => p.code);
+  const repeated = [...new Set(codes.filter((code, i) => codes.indexOf(code) !== i))];
+  if (repeated.length > 0) {
+    failures.push(`access points listed more than once: ${repeated.join(', ')}`);
+  }
+
+  const missing = await client.query<{ code: string }>(
+    `SELECT 'airport:' || ident AS code FROM reference.airports
+      WHERE NOT ('airport:' || ident = ANY($1::text[])) ORDER BY ident`,
+    [codes],
+  );
+  if (missing.rows.length > 0) {
+    failures.push(
+      `airports without an access point: ${missing.rows.map((r) => r.code).join(', ')}`,
+    );
+  }
+
+  const applied = new Set(moved.map((m) => m.code));
+  const stale = points.filter((p) => !applied.has(p.code)).map((p) => p.code);
+  if (stale.length > 0) failures.push(`access points matching no place: ${stale.join(', ')}`);
+
+  const far = moved
+    .filter((m) => m.moved_m > MAX_ACCESS_DISTANCE_M)
+    .map((m) => `${m.code} (${(m.moved_m / 1000).toFixed(1)} km)`);
+  if (far.length > 0) {
+    failures.push(
+      `access points more than ${MAX_ACCESS_DISTANCE_M / 1000} km from their source point: ${far.join(', ')}`,
+    );
+  }
+  return failures;
+}
+
+/** Each place as it is published, rounded the same way, for the road access check. */
+export async function placesForRouting(client: pg.ClientBase): Promise<RoutablePlace[]> {
+  const { rows } = await client.query<RoutablePlace>(
+    `SELECT code, round(ST_Y(geom)::numeric, 5)::float8 AS lat,
+            round(ST_X(geom)::numeric, 5)::float8 AS lng
+       FROM reference.places ORDER BY code`,
+  );
+  return rows;
 }
 
 /** The summaries the latest published versions were gated on, or null before the first release. */

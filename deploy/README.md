@@ -178,8 +178,10 @@ deployed version on `geo_internal`, which has no route out. The pipeline writes
 
 1. it loads the extract and the airport list into the `reference` schema, which
    only the migration role can read, and builds the boundaries there;
-2. the gate compares the result with the release serving now, and writes its
-   report to `data/datasets/.reports/<version>.json` whether or not it passes;
+2. the gate compares the result with the release serving now, routes every
+   place to and from Ankara through `OSRM_URL`, the OSRM the api uses, and
+   writes its report to
+   `data/datasets/.reports/<version>.json` whether or not it passes;
 3. only a passing release is exported and moved into place, by rename, with the
    three newest versions kept;
 4. the working tables are emptied, so they stay out of the nightly dump.
@@ -194,7 +196,17 @@ bin/update-datasets.sh --accept-area-change    # a district area moved by more t
 ```
 
 İstanbul's district codes are pinned in the image, so a change there takes a
-code change and a release, not a flag.
+code change and a release, not a flag. So are the airports' road access points:
+a newly scheduled airport blocks the release until
+`scripts/datasets/access-points.json` has a line for it.
+
+With routing down the gate cannot check road access and blocks the release, so
+a failed run after an `update-osrm.sh` failure is expected; run it again once
+routing serves.
+
+`deploy.sh` does not copy `bin/`. Images that gate road access exit with "no
+OSRM URL" under an older `update-datasets.sh`, so copy the script from the
+release when deploying it.
 
 The script runs the `<version>-tools` image of the deployed version, which
 exists from the release that added it, so deploy that release first. It builds

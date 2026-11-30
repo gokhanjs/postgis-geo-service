@@ -130,7 +130,7 @@ jobs:
 
       - name: Routing suite against OSRM
         run: |
-          pnpm vitest run test/integration/routing.test.ts \
+          pnpm vitest run test/integration/routing.test.ts test/unit/road-access.test.ts \
             --reporter=default --reporter=json --outputFile.json=routing-results.json
           # The real-engine tests skip without OSRM_URL, which would still pass.
           jq -e '.numPendingTests == 0' routing-results.json

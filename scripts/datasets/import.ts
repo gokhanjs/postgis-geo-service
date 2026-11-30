@@ -207,6 +207,49 @@ async function insertPlaces(client: pg.Client, rows: PlaceRow[]): Promise<void> 
   );
 }
 
+export interface AccessPoint {
+  code: string;
+  lat: number;
+  lng: number;
+  /** The OSM node or way the point was taken from; recorded for review, never published. */
+  osm: string;
+}
+
+export interface MovedPoint {
+  code: string;
+  moved_m: number;
+}
+
+/**
+ * Replaces a source point with the place's curated road access point before
+ * processing, so the province and the region check use the published point.
+ */
+export async function applyAccessPoints(
+  client: pg.ClientBase,
+  points: AccessPoint[],
+): Promise<MovedPoint[]> {
+  const { rows } = await client.query<MovedPoint>(
+    `WITH point AS (
+       SELECT code, ST_Point(lng, lat, 4326) AS geom
+         FROM jsonb_to_recordset($1::jsonb) AS r(code text, lat float8, lng float8)
+     ), airport AS (
+       UPDATE reference.airports a SET geom = point.geom
+         FROM point, reference.airports source
+        WHERE point.code = 'airport:' || a.ident AND source.ident = a.ident
+       RETURNING point.code, ST_Distance(source.geom::geography, point.geom::geography) AS moved_m
+     ), place AS (
+       UPDATE reference.osm_places o SET geom = point.geom
+         FROM point, reference.osm_places source
+        WHERE point.code = o.type || ':' || left(o.osm_type, 1) || o.osm_id
+          AND source.osm_type = o.osm_type AND source.osm_id = o.osm_id
+       RETURNING point.code, ST_Distance(source.geom::geography, point.geom::geography) AS moved_m
+     )
+     SELECT code, moved_m FROM airport UNION ALL SELECT code, moved_m FROM place ORDER BY code`,
+    [JSON.stringify(points)],
+  );
+  return rows;
+}
+
 async function fetchText(url: string): Promise<string> {
   const res = await fetch(url, { signal: AbortSignal.timeout(120_000) });
   if (!res.ok) throw new Error(`downloading ${url} answered ${res.status}`);

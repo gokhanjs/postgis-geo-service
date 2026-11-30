@@ -6,11 +6,21 @@ import { parseArgs } from 'node:util';
 import pg from 'pg';
 import { exportRelease } from './export.ts';
 import { validateRelease } from './gate.ts';
-import { AIRPORTS_URL, importSources } from './import.ts';
+import accessPoints from './access-points.json' with { type: 'json' };
+import { AIRPORTS_URL, applyAccessPoints, importSources } from './import.ts';
 import { clearStaging, publish } from './publish.ts';
-import { ADMIN, checkGeometry, PLACES, previousSummary, summarize } from './validate.ts';
+import { checkRoadAccess } from './road-access.ts';
+import {
+  ADMIN,
+  checkAccessPoints,
+  checkGeometry,
+  PLACES,
+  placesForRouting,
+  previousSummary,
+  summarize,
+} from './validate.ts';
 
-const USAGE = `usage: update.ts --pbf <extract.osm.pbf> --out <datasets dir>
+const USAGE = `usage: update.ts --pbf <extract.osm.pbf> --out <datasets dir> [--osrm-url <url>, default $OSRM_URL]
   [--work <dir>] [--source-url <url of the extract>] [--accept-removed] [--accept-area-change]
   [--airports-url <url>] [--airports-file <airports.csv already downloaded from that url>]`;
 
@@ -19,6 +29,7 @@ const { values } = parseArgs({
     pbf: { type: 'string' },
     out: { type: 'string' },
     work: { type: 'string' },
+    'osrm-url': { type: 'string' },
     'source-url': { type: 'string' },
     'airports-url': { type: 'string' },
     'airports-file': { type: 'string' },
@@ -31,6 +42,19 @@ if (values.pbf === undefined || values.out === undefined) {
   console.error(USAGE);
   process.exit(2);
 }
+
+// The gate routes every place, so a run without routing could only ever be blocked.
+const osrmUrl = values['osrm-url'] ?? process.env.OSRM_URL;
+if (!osrmUrl) {
+  console.error(
+    'no OSRM URL: pass --osrm-url or set OSRM_URL to the OSRM the api routes with ' +
+      '(deploy/bin/update-datasets.sh passes it from this release on)',
+  );
+  process.exit(2);
+}
+
+// Kızılay, Ankara: a place that reaches it by car is on the national road network.
+const NATIONAL_ANCHOR = { lat: 39.92077, lng: 32.85411 };
 
 const root = values.out;
 const generatedAt = new Date();
@@ -69,6 +93,9 @@ try {
     airportsFile: values['airports-file'] ?? null,
   });
 
+  step('applying access points');
+  const moved = await applyAccessPoints(client, accessPoints);
+
   step('processing');
   await client.query(await readFile(new URL('./process.sql', import.meta.url), 'utf8'));
 
@@ -78,7 +105,13 @@ try {
     acceptRemoved: values['accept-removed'],
     acceptAreaChange: values['accept-area-change'],
   });
-  const failures = [...gate.failures, ...(await checkGeometry(client))];
+  const access = await checkRoadAccess(osrmUrl, await placesForRouting(client), NATIONAL_ANCHOR);
+  const failures = [
+    ...gate.failures,
+    ...(await checkGeometry(client)),
+    ...(await checkAccessPoints(client, accessPoints, moved)),
+    ...access.failures,
+  ];
 
   // Written whether or not the release passes: a blocked one is what a person reads first.
   const report = {
@@ -88,6 +121,7 @@ try {
     removed: gate.removed,
     added: gate.added,
     area_changed: gate.areaChanged,
+    routing_data_version: access.dataVersion,
   };
   await mkdir(join(root, '.reports'), { recursive: true });
   await writeFile(
