@@ -12,7 +12,7 @@ const REQUEST_TIMEOUT_MS = 5_000;
 
 // OSRM snaps any coordinate to the nearest road however far it is, which would
 // price an address at sea or on a car-free island from a road kilometres away.
-const SNAP_RADIUS_M = 1_000;
+export const SNAP_RADIUS_M = 1_000;
 
 // Swapping the routing container closes pooled keep-alive sockets, so a failed
 // connection is retried once; a timeout or an HTTP error is an answer.

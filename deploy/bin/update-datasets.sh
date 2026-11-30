@@ -4,7 +4,7 @@
 # and publishes them only if the gate passes; otherwise the previous release
 # keeps serving. The flags publish a release the gate held back for dropping
 # codes, or for moving a district's area by more than 5%, once a person has read
-# the report.
+# the report. Every place is routed through the serving OSRM, so routing must be up.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 set -E
 
@@ -28,6 +28,7 @@ region_url="$(env_value OSRM_REGION_URL)"
 memory="$(env_value DATASETS_MEMORY 4g)"
 cpus="$(env_value DATASETS_CPUS 2)"
 hc_url="$(env_value HC_DATASETS_URL)"
+osrm_url="$(env_value OSRM_URL)"
 version="$(cat .deployed-version 2> /dev/null || true)"
 
 pbf="$ROOT/data/osm/$(basename "$region_url")"
@@ -64,6 +65,7 @@ trap 'fail "interrupted"' INT
 [[ "$cpus" =~ ^[0-9]+(\.[0-9]+)?$ ]] || fail 'DATASETS_CPUS must be a number'
 [[ "$memory" =~ ^[1-9][0-9]*[kmg]?$ ]] || fail "DATASETS_MEMORY takes Docker's form, such as 4g, not $memory"
 [ -n "$(container_of db)" ] || fail 'db is not running'
+[ -n "$osrm_url" ] || fail 'OSRM_URL is unset: the gate routes every place through the OSRM the api uses'
 
 hc_ping "$hc_url" /start
 
@@ -94,6 +96,7 @@ MIGRATION_DB_PASS="$(env_value MIGRATION_DB_PASS)" docker run --name "$name" \
   "$image" node dist/scripts/datasets/update.js \
   --pbf "/osm/$(basename "$pbf")" --out /datasets --work /work \
   --source-url "$region_url" --airports-url "$AIRPORTS_URL" --airports-file /work/airports.csv \
+  --osrm-url "$osrm_url" \
   "${accept[@]}" > "$work/run.log" 2>&1
 status=$?
 set -e

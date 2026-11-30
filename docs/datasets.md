@@ -79,6 +79,18 @@ territorial waters, so a pier head beyond the 200 m buffer still has one.
 **Airports.** OurAirports rows with `iso_country=TR` and `scheduled_service=yes`.
 The data is fetched from the `davidmegginson.github.io/ourairports-data` mirror.
 
+OurAirports places an airport at its reference point on the airfield, which can
+sit on airside roads with no public way out: İstanbul Airport's did, so no route
+left it. The published point is therefore a curated road access point from
+[`scripts/datasets/access-points.json`](../scripts/datasets/access-points.json):
+the departures road in front of the current passenger terminal, on the side
+facing away from the runways, away from the apron and from private gates, and
+reached by car from the public network. Cargo,
+VIP, general aviation, military and old terminals are not candidates. Each entry
+names the OSM node or way it was taken from, and the point replaces the source
+point before processing, so the province is taken from the published point.
+OurAirports still supplies the code, names and region.
+
 **Bus stations.** `amenity=bus_station` alone also tags city stops, minibus
 ranks and metro interchanges. A station is kept when its name, folded to ASCII,
 matches `otogar`, `terminal` or `şehirlerarası`, and does not contain `turizm`,
@@ -103,6 +115,12 @@ A release is published only if:
 - every geometry is valid and the districts form a clean coverage;
 - `IST` and `SAW` are present, every airport falls inside a province, and each
   airport's OurAirports region agrees with that province;
+- every airport has an access point, every access point matches a place, and
+  none lies more than 3 km from the source point it replaces;
+- every place is routable by car to and from Ankara (Kızılay) through the OSRM
+  that serves the route endpoint, snapped within the same 1000 m, so a place in
+  the package is a place that endpoint can route. With routing unavailable the
+  release is blocked;
 - every id in `ports.json` still exists in the extract;
 - compared with the release serving now, no code has disappeared, and no
   district's area has changed by more than 5%.

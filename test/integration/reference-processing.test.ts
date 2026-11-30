@@ -1,6 +1,8 @@
 import { readFile } from 'node:fs/promises';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import pg from 'pg';
+import { applyAccessPoints, type AccessPoint } from '../../scripts/datasets/import.ts';
+import { checkAccessPoints } from '../../scripts/datasets/validate.ts';
 import { adminPoolConfig, appPoolConfig } from '../helpers/env.js';
 
 /**
@@ -72,7 +74,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await admin.query('TRUNCATE reference.osm_boundaries, reference.osm_places');
+  await admin.query('TRUNCATE reference.osm_boundaries, reference.osm_places, reference.airports');
 });
 
 async function insertBoundaries(boundaries: Boundary[]): Promise<void> {
@@ -320,6 +322,103 @@ describe('place processing', () => {
 
     const { rows } = await admin.query('SELECT province_code FROM reference.places');
     expect(rows).toEqual([{ province_code: '34' }]);
+  });
+});
+
+describe('access points', () => {
+  let client: pg.PoolClient;
+
+  beforeEach(async () => {
+    await insertBoundaries([
+      { osmId: 4001, level: 4, name: 'İstanbul', iso: 'TR-34', ring: rect(0, 0, 20, 10) },
+      { osmId: 4002, level: 4, name: 'Kocaeli', iso: 'TR-41', ring: rect(20, 0, 40, 10) },
+      { osmId: 6001, level: 6, name: 'Beşiktaş', ring: rect(0, 0, 20, 6) },
+      { osmId: 6003, level: 6, name: 'Gebze', ring: rect(20, 0, 40, 6) },
+    ]);
+    client = await admin.connect();
+  });
+
+  afterEach(() => {
+    client.release();
+  });
+
+  async function insertAirport(ident: string, x: number, y: number): Promise<void> {
+    await admin.query(
+      `INSERT INTO reference.airports (ident, iata, icao, name, iso_region, geom)
+       VALUES ($1, NULL, $1, $1, 'TR-34', ${localPoint(x, y)})`,
+      [ident],
+    );
+  }
+
+  async function accessPoint(code: string, x: number, y: number): Promise<AccessPoint> {
+    const { rows } = await admin.query<{ lat: number; lng: number }>(
+      `SELECT ST_Y(g) AS lat, ST_X(g) AS lng FROM (SELECT ${localPoint(x, y)} AS g) p`,
+    );
+    return { code, lat: Number(rows[0]?.lat), lng: Number(rows[0]?.lng), osm: 'n1' };
+  }
+
+  it('moves a place to its access point before its province is assigned', async () => {
+    await insertAirport('LTXX', 19.5, 3);
+    const stationId = nextPlaceId;
+    await insertPlace('station', 'Border Otogarı', 19.6, 3);
+    const airport = await accessPoint('airport:LTXX', 21, 3);
+    const station = await accessPoint(`station:n${stationId}`, 22, 3);
+
+    const moved = await applyAccessPoints(client, [airport, station]);
+    await runProcess();
+
+    const { rows } = await admin.query<{
+      code: string;
+      province_code: string;
+      lat: number;
+      lng: number;
+    }>(
+      'SELECT code, province_code, ST_Y(geom) AS lat, ST_X(geom) AS lng FROM reference.places ORDER BY code',
+    );
+    expect(rows.map((r) => [r.code, r.province_code])).toEqual([
+      ['airport:LTXX', '41'],
+      [`station:n${stationId}`, '41'],
+    ]);
+    expect(rows[0]?.lat).toBeCloseTo(airport.lat, 9);
+    expect(rows[0]?.lng).toBeCloseTo(airport.lng, 9);
+    expect(rows[1]?.lat).toBeCloseTo(station.lat, 9);
+    expect(moved.map((m) => m.code).sort()).toEqual(['airport:LTXX', `station:n${stationId}`]);
+    for (const m of moved) {
+      const expected = m.code === 'airport:LTXX' ? 1_500 : 2_400;
+      expect(Math.abs(m.moved_m - expected)).toBeLessThan(25);
+    }
+    expect(await checkAccessPoints(client, [airport, station], moved)).toEqual([]);
+  });
+
+  it('names airports without a point, points matching no place and points moved too far', async () => {
+    await insertAirport('LTAA', 5, 3);
+    await insertAirport('LTBB', 6, 3);
+    const points = [
+      await accessPoint('airport:LTAA', 9, 3),
+      await accessPoint('airport:LTZZ', 5, 3),
+    ];
+
+    const moved = await applyAccessPoints(client, points);
+
+    expect(await checkAccessPoints(client, points, moved)).toEqual([
+      'airports without an access point: airport:LTBB',
+      'access points matching no place: airport:LTZZ',
+      'access points more than 3 km from their source point: airport:LTAA (4.0 km)',
+    ]);
+  });
+
+  it('refuses a code listed twice, since either point could be published', async () => {
+    await insertAirport('LTAA', 5, 3);
+    const points = [
+      await accessPoint('airport:LTAA', 6, 3),
+      await accessPoint('airport:LTAA', 7, 3),
+    ];
+
+    const moved = await applyAccessPoints(client, points);
+
+    expect(await checkAccessPoints(client, points, moved)).toEqual([
+      'access points listed more than once: airport:LTAA',
+    ]);
   });
 });
 
