@@ -2,7 +2,7 @@
 
 # Current postgis/postgis tags are amd64 only; this is the same stack for any arch.
 # Trixie, not bookworm: GEOS 3.11 there lacks the coverage functions.
-FROM postgres:18-trixie
+FROM postgres:19-trixie
 
 ARG POSTGIS_VERSION=3.7.0
 
